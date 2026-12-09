@@ -58,6 +58,9 @@ A tela de análise compara o que a empresa **declarou** no PGDAS com o que ela *
 ## 5. Melhorias de uso
 
 - Menu com seções fixas: Principal, Downloads, Atendimento, Documentos e Administração. Os badges mostram solicitações não lidas e downloads em andamento.
+- **Carregamento previsível:** na primeira abertura a tela mostra blocos de carregamento (esqueleto); ao atualizar, aparece uma faixa única **“Atualizando dados…”** e os filtros ficam travados até a consulta terminar. Botões de ação mostram o próprio progresso, sem indicador duplicado.
+- **Filtros no lugar certo:** nas telas de lista (Notas, Documentos, Cofre, Empresas, Usuários e Solicitações) os filtros ficam dentro do card da tabela. Em **Visão geral** e **Análise por empresa**, ficam acima dos indicadores, porque mudam a página inteira.
+- **Totais corrigidos:** notas canceladas e eventos de cancelamento não entram mais nos indicadores da **Análise por empresa** e da **Visão geral**. Eles continuam visíveis na lista de notas, para histórico.
 - Os filtros não ficam mais aparecendo na URL.
 - Telas com tema claro e escuro, com foco em acessibilidade.
 - Download de notas em lote com barra de progresso mais honesta.
@@ -93,3 +96,4 @@ A tela de análise compara o que a empresa **declarou** no PGDAS com o que ela *
 - Novos módulos de API: `/auth`, `/users`, `/painel`, `/tickets`, `/integrations`, `/cofre` e `/nfse/analise/fiscal`.
 - Testes disponíveis em `tests/` e todos passando.
 - Deploy atual: backend no Render e frontend na Vercel.
+- `structlog` restaurado no `requirements.txt`: sem ele o container falhava no boot e o deploy automático do Render ficava preso na última versão boa.

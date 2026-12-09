@@ -738,6 +738,50 @@ def _apply_nota_filters(
     return query
 
 
+def _somente_notas_validas(query):
+    """Remove eventos de cancelamento e notas canceladas das agregacoes.
+
+    A lista de notas continua exibindo esses registros (historico), mas
+    totais, series, mix e rankings contam apenas NFS-e validas.
+    """
+    return query.where(
+        Nfse.tipo_evento.is_(None),
+        or_(
+            DocumentoFiscal.situacao.is_(None),
+            func.lower(DocumentoFiscal.situacao) != "cancelada",
+        ),
+    )
+
+
+def _contar_canceladas(
+    db: Session,
+    empresa_id: Optional[int] = None,
+    competencia_inicio: Optional[str] = None,
+    competencia_fim: Optional[str] = None,
+    role: Optional[str] = None,
+) -> int:
+    """Conta eventos de cancelamento; eles nao entram nas demais agregacoes."""
+    query = (
+        select(func.count(Nfse.id))
+        .select_from(Nfse)
+        .join(DocumentoFiscal, Nfse.documento_fiscal_id == DocumentoFiscal.id)
+        .join(Company, DocumentoFiscal.empresa_id == Company.id)
+        .where(
+            DocumentoFiscal.tipo_documento == TipoDocumento.NFSE,
+            DocumentoFiscal.ativo == True,
+            Nfse.tipo_evento.is_not(None),
+        )
+    )
+    query = _apply_nota_filters(
+        query,
+        empresa_id=empresa_id,
+        competencia_inicio=competencia_inicio,
+        competencia_fim=competencia_fim,
+        role=role,
+    )
+    return db.execute(query).scalar() or 0
+
+
 def _nota_resumo_dict(n: Nfse, doc: DocumentoFiscal, emp: Company) -> dict:
     return {
         "id": n.id,
@@ -781,7 +825,7 @@ async def notas_dashboard_resumo(
     db: Session = Depends(get_db),
     api_key: str = Depends(api_key_dep),
 ):
-    agg = _apply_nota_filters(
+    agg = _somente_notas_validas(_apply_nota_filters(
         select(
             func.count(Nfse.id).label("total_notas"),
             func.coalesce(func.sum(Nfse.valor_servico), 0).label("total_valor_servico"),
@@ -802,11 +846,11 @@ async def notas_dashboard_resumo(
         competencia_inicio=competencia_inicio,
         competencia_fim=competencia_fim,
         role=role,
-    )
+    ))
     row = db.execute(agg).first()
 
     def _count(extra=None, role_value: Optional[str] = None):
-        q = _apply_nota_filters(
+        q = _somente_notas_validas(_apply_nota_filters(
             select(func.count(Nfse.id))
             .join(DocumentoFiscal, Nfse.documento_fiscal_id == DocumentoFiscal.id)
             .join(Company, DocumentoFiscal.empresa_id == Company.id)
@@ -818,7 +862,7 @@ async def notas_dashboard_resumo(
             competencia_inicio=competencia_inicio,
             competencia_fim=competencia_fim,
             role=role,
-        )
+        ))
         if role_value is not None:
             q = q.where(func.lower(Nfse.role) == role_value)
         if extra is not None:
@@ -858,9 +902,15 @@ async def notas_dashboard_resumo(
         notas_prestadas=_count(role_value="prestado"),
         notas_tomadas=_count(role_value="tomado"),
         notas_outras=_count(extra=or_(Nfse.role.is_(None), func.lower(Nfse.role).notin_(["prestado", "tomado"]))),
-        notas_canceladas=_count(extra=Nfse.tipo_evento.is_not(None)),
+        notas_canceladas=_contar_canceladas(
+            db,
+            empresa_id=empresa_id,
+            competencia_inicio=competencia_inicio,
+            competencia_fim=competencia_fim,
+            role=role,
+        ),
         empresas_com_notas=db.execute(
-            _apply_nota_filters(
+            _somente_notas_validas(_apply_nota_filters(
                 select(func.count(func.distinct(DocumentoFiscal.empresa_id)))
                 .select_from(Nfse)
                 .join(DocumentoFiscal, Nfse.documento_fiscal_id == DocumentoFiscal.id)
@@ -873,7 +923,7 @@ async def notas_dashboard_resumo(
                 competencia_inicio=competencia_inicio,
                 competencia_fim=competencia_fim,
                 role=role,
-            )
+            ))
         ).scalar() or 0,
         notas_sem_competencia=_count(extra=or_(Nfse.competencia.is_(None), Nfse.competencia == "")),
         notas_sem_xml=_count(extra=or_(Nfse.xml_original.is_(None), Nfse.xml_original == "")),
@@ -893,7 +943,7 @@ async def notas_dashboard_series(
     api_key: str = Depends(api_key_dep),
 ):
     totals = db.execute(
-        _apply_nota_filters(
+        _somente_notas_validas(_apply_nota_filters(
             select(
                 Nfse.competencia.label("competencia"),
                 func.count(Nfse.id).label("total_notas"),
@@ -913,11 +963,11 @@ async def notas_dashboard_series(
             competencia_inicio=competencia_inicio,
             competencia_fim=competencia_fim,
             role=role,
-        )
+        ))
     ).all()
 
     roles = db.execute(
-        _apply_nota_filters(
+        _somente_notas_validas(_apply_nota_filters(
             select(
                 Nfse.competencia.label("competencia"),
                 func.lower(Nfse.role).label("role"),
@@ -936,7 +986,7 @@ async def notas_dashboard_series(
             competencia_inicio=competencia_inicio,
             competencia_fim=competencia_fim,
             role=role,
-        )
+        ))
     ).all()
 
     role_by_comp = {}
@@ -971,7 +1021,7 @@ async def notas_dashboard_empresas(
     api_key: str = Depends(api_key_dep),
 ):
     rows = db.execute(
-        _apply_nota_filters(
+        _somente_notas_validas(_apply_nota_filters(
             select(
                 Company.id.label("empresa_id"),
                 Company.nome.label("nome"),
@@ -996,7 +1046,7 @@ async def notas_dashboard_empresas(
             competencia_inicio=competencia_inicio,
             competencia_fim=competencia_fim,
             role=role,
-        )
+        ))
     ).all()
 
     return [
@@ -1070,7 +1120,7 @@ async def analise_empresa(
         )
 
     def base_join(query):
-        return (
+        return _somente_notas_validas(
             query
             .select_from(Nfse)
             .join(DocumentoFiscal, Nfse.documento_fiscal_id == DocumentoFiscal.id)
@@ -1126,7 +1176,13 @@ async def analise_empresa(
             q = q.where(extra)
         return db.execute(q).scalar() or 0
 
-    canceladas = contar(Nfse.tipo_evento.is_not(None))
+    canceladas = _contar_canceladas(
+        db,
+        empresa_id=empresa_id,
+        competencia_inicio=competencia_inicio,
+        competencia_fim=competencia_fim,
+        role=role,
+    )
     sem_xml = contar(or_(Nfse.xml_original.is_(None), Nfse.xml_original == ""))
     sem_competencia = contar(or_(Nfse.competencia.is_(None), Nfse.competencia == ""))
     sem_papel = contar(or_(Nfse.role.is_(None), func.lower(Nfse.role).not_in(("prestado", "tomado"))))

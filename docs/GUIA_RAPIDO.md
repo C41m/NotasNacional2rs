@@ -38,6 +38,15 @@
 
 ---
 
+## Filtros e carregamento
+
+- **Primeira abertura:** a tela mostra blocos cinza (esqueleto) enquanto os dados chegam.
+- **Atualização:** aparece a faixa **“Atualizando dados…”** no topo e os filtros ficam travados até a consulta terminar. Não é preciso clicar de novo.
+- **Telas de lista** (Notas, Documentos, Cofre, Empresas, Usuários e Solicitações): os filtros ficam dentro do card da tabela.
+- **Visão geral** e **Análise por empresa**: os filtros ficam acima dos indicadores, porque mudam a página inteira.
+
+---
+
 ## Problemas comuns
 
 **“A ADN não devolveu notas para este lote.”**
