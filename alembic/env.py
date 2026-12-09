@@ -17,6 +17,7 @@ from app.models.dirf import Dirf
 from app.models.efd_reinf import EfdReinf
 from app.models.documento_pendencia import DocumentoPendencia
 from app.models.nfse import Nfse
+from app.models.drive_connection import DriveConnection
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("+asyncpg", ""))

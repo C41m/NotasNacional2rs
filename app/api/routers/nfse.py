@@ -1,11 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
-from fastapi.responses import FileResponse, StreamingResponse, Response
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
-from sqlalchemy import select, insert, func, update, text, or_, case, and_
+from sqlalchemy import select, func, update, text, or_, case, and_
 from typing import List, Optional
 from app.core.database import SessionLocal, get_db
 from app.schemas.nfse import NFSEDownloadResponse, NFSEDownloadStatus, BatchDownloadRequest
-from app.models.download_job import DownloadJob
 from app.models.company import Company
 from app.models.documento_fiscal import DocumentoFiscal, TipoDocumento
 from app.models.nfse import Nfse
@@ -34,10 +33,7 @@ from app.services.danfse import gerar_danfse
 from app.core.api_key import verify_api_key, api_key_dep
 import uuid
 import os
-import tempfile
-import zipfile
 import asyncio
-import io
 from datetime import datetime
 
 batch_status = {}
@@ -85,6 +81,8 @@ async def _process_single_company_async(
 ):
     """Processa download ADN para uma única empresa."""
     db = SessionLocal()
+    # Definido antes de qualquer falha: o except precisa dele para atualizar o lote.
+    cid = str(company_id)
     try:
         company = db.execute(select(Company).where(Company.id == company_id)).scalar_one()
         cnpj = company.cnpj
@@ -145,8 +143,6 @@ async def _process_single_company_async(
                     xmls_filtrados.append(x)
             xmls = xmls_filtrados
 
-        cid = str(company_id)
-
         if result["error"]:
             batch_status[batch_id]["companies"][cid]["status"] = "failed"
             batch_status[batch_id]["companies"][cid]["error"] = result["error"]
@@ -162,7 +158,13 @@ async def _process_single_company_async(
             return (company_id, None, None, cnpj, nome, id_dominio, [])
 
     except Exception as e:
-        batch_status[batch_id]["companies"][cid]["mensagem"] = f"Erro: {str(e)}"
+        import traceback
+        traceback.print_exc()
+        if cid in batch_status.get(batch_id, {}).get("companies", {}):
+            batch_status[batch_id]["companies"][cid]["status"] = "failed"
+            batch_status[batch_id]["companies"][cid]["error"] = str(e)
+            batch_status[batch_id]["companies"][cid]["mensagem"] = f"Erro: {str(e)}"
+            batch_status[batch_id]["companies"][cid]["carregando_notas"] = False
         return (company_id, None, str(e), "", "", 0, [])
     finally:
         db.close()
@@ -184,7 +186,6 @@ def _organizar_xmls_por_competencia_role(xmls: list) -> dict:
     """Organiza XMLs na estrutura: {ano: {mes: {role: [xml_data]}}}"""
     organizados = {}
     for xml in xmls:
-        tipo = xml.get("tipo", "DESCONHECIDO")
         role = xml.get("role", "desconhecido")
         comp = xml.get("competencia", "0000-00")
 
@@ -356,6 +357,23 @@ def _reconciliar_eventos_cancelamento(db: Session, empresa_id: int) -> int:
     return marcados
 
 
+def _salvar_notas_em_thread(
+    empresa_id: int,
+    xmls: list,
+    force_update: bool,
+    batch_status: dict,
+    batch_id: str,
+) -> int:
+    """Abre sessão própria e roda o save fora do event loop (não bloqueia o status)."""
+    db = SessionLocal()
+    try:
+        return _salvar_notas_empresa(
+            db, empresa_id, xmls, force_update, batch_status, batch_id
+        )
+    finally:
+        db.close()
+
+
 def _salvar_notas_empresa(db: Session, empresa_id: int, xmls: list, force_update: bool = False, batch_status: dict = None, batch_id: str = None) -> int:
     """Salva XMLs de uma empresa no banco com UPSERT + delta detection.
     
@@ -368,7 +386,6 @@ def _salvar_notas_empresa(db: Session, empresa_id: int, xmls: list, force_update
     from app.models.documento_fiscal import DocumentoFiscal, TipoDocumento
     from app.models.nfse import Nfse
     from app.models.company import Company
-    from sqlalchemy import update
     import hashlib
 
     empresa_cnpj = ""
@@ -434,8 +451,6 @@ def _salvar_notas_empresa(db: Session, empresa_id: int, xmls: list, force_update
     hash_no_banco = {chave: xml_hash for chave, xml_hash in existentes}
     
     # Preparar dados para UPSERT em lote
-    doc_dicts: list[dict] = []
-    nfse_dicts: list[dict] = []
     salvos = 0
     atualizados = 0
     ignorados = 0
@@ -445,7 +460,15 @@ def _salvar_notas_empresa(db: Session, empresa_id: int, xmls: list, force_update
     for i in range(0, len(xmls), BATCH_SIZE):
         lote = xmls[i:i + BATCH_SIZE]
         _atualiza_msg(f"Processando lote {i//BATCH_SIZE + 1}/{(len(xmls)-1)//BATCH_SIZE + 1}...")
-        
+        if batch_status and batch_id and batch_id in batch_status:
+            cid_status = str(empresa_id)
+            if cid_status in batch_status[batch_id].get("companies", {}):
+                batch_status[batch_id]["companies"][cid_status]["notas_total"] = len(xmls)
+                batch_status[batch_id]["companies"][cid_status]["notas_done"] = min(
+                    len(xmls), i + len(lote)
+                )
+                batch_status[batch_id]["companies"][cid_status]["notas_salvas"] = salvos
+
         lote_doc_dicts = []
         lote_nfse_dicts = []
         
@@ -612,6 +635,17 @@ def _salvar_notas_empresa(db: Session, empresa_id: int, xmls: list, force_update
             _atualiza_msg(f"{reconciliados} notas marcadas como canceladas")
     except Exception as e:
         print(f"[ADN] Erro ao reconciliar eventos de cancelamento (empresa {empresa_id}): {e}")
+
+    # Contadores do lote: separa novas, atualizadas e inalteradas para a tela
+    # não confundir "salvas nesta execução" com o total de notas da empresa.
+    if batch_status and batch_id and batch_id in batch_status:
+        comp = batch_status[batch_id].get("companies", {}).get(str(empresa_id))
+        if comp is not None:
+            comp["notas_total"] = len(xmls)
+            comp["notas_novas"] = salvos
+            comp["notas_atualizadas"] = atualizados
+            comp["notas_inalteradas"] = ignorados
+            comp["eventos"] = len(eventos_coletados)
 
     _atualiza_msg(f"Concluído: {salvos} novas, {atualizados} atualizadas, {ignorados} inalteradas")
     return salvos + atualizados
@@ -1766,6 +1800,10 @@ async def start_batch_download(
             "status": "queued",
             "notas_done": 0,
             "notas_salvas": 0,
+            "notas_novas": 0,
+            "notas_atualizadas": 0,
+            "notas_inalteradas": 0,
+            "eventos": 0,
             "valorServico": 0,
             "valorIss": 0,
             "notasPrestadas": 0,
@@ -1847,12 +1885,28 @@ async def _process_batch_background(
             batch_status[batch_id]["companies"][cid_res]["status"] = "failed"
             batch_status[batch_id]["companies"][cid_res]["error"] = error
         else:
-            # Salva no banco
-            db = SessionLocal()
+            # Salva no banco em thread separada: o event loop continua respondendo
+            # ao polling de status enquanto o UPSERT roda.
             try:
-                salvos = _salvar_notas_empresa(db, company_id_res, xmls, force_update, batch_status, batch_id)
+                # Eventos de cancelamento não são notas: contam à parte.
+                eventos_qtd = sum(1 for x in xmls if x.get("evento_tipo"))
+                notas_qtd = len(xmls) - eventos_qtd
+                batch_status[batch_id]["companies"][cid_res]["eventos"] = eventos_qtd
+                batch_status[batch_id]["companies"][cid_res]["notas_total"] = notas_qtd
+                salvos = await asyncio.to_thread(
+                    _salvar_notas_em_thread,
+                    company_id_res,
+                    xmls,
+                    force_update,
+                    batch_status,
+                    batch_id,
+                )
                 batch_status[batch_id]["companies"][cid_res]["notas_salvas"] = salvos
-                batch_status[batch_id]["companies"][cid_res]["notas_done"] = len(xmls)
+                # O save recalcula notas_total após descartar eventos e chaves
+                # duplicadas; notas_done acompanha esse total, não os XMLs brutos.
+                batch_status[batch_id]["companies"][cid_res]["notas_done"] = (
+                    batch_status[batch_id]["companies"][cid_res].get("notas_total", notas_qtd)
+                )
             
                 # Calcula valores
                 valor_servico = 0.0
@@ -1929,9 +1983,7 @@ async def _process_batch_background(
                 batch_status[batch_id]["companies"][cid_res]["status"] = "failed"
                 batch_status[batch_id]["companies"][cid_res]["error"] = str(e)
                 batch_status[batch_id]["companies"][cid_res]["mensagem"] = f"Erro: {str(e)}"
-            finally:
-                db.close()
-    
+
         batch_status[batch_id]["done"] += 1
 
     # Gera ZIP com XMLs + XLSX
@@ -1960,7 +2012,6 @@ def _gerar_zip_batch(batch_id: str, datainicio: str | None, datafim: str | None)
             if company_info["status"] != "success":
                 continue
         
-            cnpj = company_info.get("cnpj", "")
             nome = company_info.get("nome", "")
             id_dominio = company_info.get("id_dominio", 0)
         

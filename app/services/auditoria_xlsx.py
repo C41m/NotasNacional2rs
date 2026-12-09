@@ -1,10 +1,9 @@
 from io import BytesIO
 from datetime import datetime
-from typing import Optional
 
 from openpyxl import Workbook
 from openpyxl.styles import (
-    Font, PatternFill, Alignment, Border, Side, numbers
+    Font, PatternFill, Alignment, Border, Side
 )
 from openpyxl.utils import get_column_letter
 

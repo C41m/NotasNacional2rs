@@ -1,7 +1,6 @@
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.exceptions import InvalidKey
 from app.core.config import settings
-from typing import Optional
 
 _fernet = Fernet(settings.CERT_KEY.encode())
 

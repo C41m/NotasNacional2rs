@@ -1,7 +1,7 @@
 from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey, Enum, Text, Boolean, func
 from sqlalchemy.orm import relationship
 from app.models.base import Base
-from app.models.nfse import Nfse
+from app.models.nfse import Nfse  # noqa: F401  (registra o mapper usado em relationship)
 import enum
 
 

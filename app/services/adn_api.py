@@ -555,6 +555,7 @@ async def fetch_distribuicao(
         xmls = []
         notas_processadas = 0
         ult_nsu_atual = ult_nsu
+        tentativas_rede = 0
 
         try:
             while True:
@@ -564,7 +565,22 @@ async def fetch_distribuicao(
                         return {"xmls": xmls, "notas_processadas": notas_processadas, "error": "Cancelado"}
 
                 url = f"{base_url}/DFe/{ult_nsu_atual}?lote=true&cnpjConsulta={cnpj}"
-                response = await client.get(url)
+                try:
+                    response = await client.get(url)
+                except httpx.TransportError as exc:
+                    # NSU 0 costuma derrubar a conexão em algumas empresas.
+                    # Vale tentar a partir do 1, como já fazemos no 404.
+                    if ult_nsu_atual == 0:
+                        ult_nsu_atual = 1
+                        continue
+                    tentativas_rede += 1
+                    if tentativas_rede <= 2:
+                        await asyncio.sleep(0.5 * tentativas_rede)
+                        continue
+                    raise ADNError(
+                        f"Falha de rede ao consultar a ADN: {type(exc).__name__}"
+                    ) from exc
+                tentativas_rede = 0
 
                 if response.status_code == 404:
                     # Algumas empresas nao respondem ao NSU 0; tenta a partir do 1
@@ -642,7 +658,8 @@ async def fetch_distribuicao(
         return {"xmls": xmls, "notas_processadas": notas_processadas, "error": None}
 
     except Exception as e:
-        return {"xmls": [], "notas_processadas": 0, "error": str(e)}
+        mensagem = str(e).strip() or type(e).__name__
+        return {"xmls": [], "notas_processadas": 0, "error": mensagem}
     finally:
         if cert_path and os.path.exists(cert_path):
             os.unlink(cert_path)

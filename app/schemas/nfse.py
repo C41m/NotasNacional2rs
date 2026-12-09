@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
 from enum import Enum
-from typing import List, Literal, Dict, Any
+from typing import List, Literal, Dict
 
 
 class NFSEDownloadRequest(BaseModel):

@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import List, Optional, Union
+from typing import List, Union
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     CERT_KEY: str
     DEEPSEEK_API_KEY: str = ""
     DANFSE_SERVICE_URL: str = "http://localhost:8080/api/danfse"
+    SESSION_HOURS: int = 12
     CORS_ORIGINS: Union[str, List[str], None] = None
     LOG_LEVEL: str = "INFO"
 
