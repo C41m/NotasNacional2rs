@@ -57,7 +57,7 @@ A tela de análise compara o que a empresa **declarou** no PGDAS com o que ela *
 
 ## 5. Melhorias de uso
 
-- Menu reorganizado em grupos: Notas, Documentos, Análises, Atendimento e Administração.
+- Menu com seções fixas: Principal, Downloads, Atendimento, Documentos e Administração. Os badges mostram solicitações não lidas e downloads em andamento.
 - Os filtros não ficam mais aparecendo na URL.
 - Telas com tema claro e escuro, com foco em acessibilidade.
 - Download de notas em lote com barra de progresso mais honesta.
